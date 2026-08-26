@@ -1,0 +1,17 @@
+.DS_Store
+*.swp
+.vscode/
+.idea/
+.cursor/
+
+# ESP-IDF
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+
+# Python
+__pycache__/
+*.pyc
+.venv/
