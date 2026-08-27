@@ -21,8 +21,8 @@ static void handle_input(const input_event_t *ev)
              ev->kind == INPUT_SHORT ? "short" : "long");
 
     if (ui_current_screen() == UI_SCREEN_SETUP) {
-        /* Fold / Bet 脚可能没接，出码页只认已接上的 Check 键。 */
-        if (ev->btn == BTN_PASSIVE) {
+        /* 三个键都已接线：出码页短按任意键进入本地 9 人局。 */
+        if (ev->kind == INPUT_SHORT) {
             ui_enter_local_game();
         }
         return;
