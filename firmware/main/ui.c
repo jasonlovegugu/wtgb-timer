@@ -73,7 +73,7 @@ static void ui_draw_setup(void)
 {
     char line[24];
     display_fill(COLOR_NAVY);
-    display_text_ui_centered(8, "发牌终端", 1, COLOR_CYAN, COLOR_NAVY);
+    display_text_ui_centered(8, "计时器", 1, COLOR_CYAN, COLOR_NAVY);
 
     if (net_prov_show_qr()) {
         draw_setup_qr();
