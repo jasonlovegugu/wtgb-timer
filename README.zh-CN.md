@@ -6,7 +6,7 @@
 
 英文说明见 [README.md](README.md)。
 
-**当前状态：** ESP32-S3 桌面原型。屏幕 + 一颗键已经能跑盲注倒计时。下一步是固定 9 人局、三颗行动键、完全离线。
+通信方案见 [docs/CONNECTIVITY.md](docs/CONNECTIVITY.md)：屏幕出码，Internal App 扫码配网并挂上正在打的比赛。
 
 ## 产品在解决什么
 

@@ -51,7 +51,7 @@ firmware/          ESP-IDF v5/v6 project (target esp32s3)
 docs/              Architecture, hardware, sync API shape
 ```
 
-Build (ESP-IDF must already be installed):
+Provisioning and event attach are in [docs/CONNECTIVITY.md](docs/CONNECTIVITY.md): the screen shows a QR code; the Internal App scans it, joins Wi-Fi, and binds the device to a live tournament. The three action keys never type a password.
 
 ```bash
 cd firmware

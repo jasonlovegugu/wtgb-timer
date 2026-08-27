@@ -34,8 +34,17 @@ Idle high, pressed low. Enable the internal pull-up as a backup.
 
 Tap `3V3` and `GND` from the breadboard rails, not from extra header pins. One ESP32 `3V3` pin can feed the LCD, backlight, and all three modules.
 
-## Audio (not wired yet)
+## Audio (MAX98357A)
 
-MAX98357A: `LRC / BCLK / DIN` from ESP32 I2S, `VIN` to 3.3–5 V as marked on the module, speaker only on the amp `+/-` terminals.
+Speaker wires go only to the amp `+/-` terminals. Never to ESP32 GPIO.
 
-GPIO for I2S will be chosen when that phase starts; do not reuse 4 / 5 / 6 / 8–12.
+| MAX98357A | ESP32-S3 |
+| --- | --- |
+| VIN | 3.3 V or 5 V as marked on the module |
+| GND | GND |
+| BCLK | GPIO 13 |
+| LRC | GPIO 14 |
+| DIN | GPIO 21 |
+| GAIN | leave as module default |
+
+A two-tone beep plays on **undo** (long-press Fold). Position voice comes later.

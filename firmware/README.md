@@ -10,6 +10,10 @@ idf.py build
 idf.py app-flash -p PORT
 ```
 
-P0 (in `main/main.c` today) is the blinds countdown plus one GPIO 4 start/pause button.
+P0 (blinds countdown) has been replaced by the P1 dealer console in this tree:
 
-P1 will split input / hand state / log out of this file. Do not grow `main.c` into the full dealer console.
+- GPIO 4 short: Check / Call (or start the hand while waiting for a deal)
+- GPIO 5 short: Fold (only when facing a bet)
+- GPIO 6 short: Bet / Raise
+- GPIO 5 **long press**: undo last action, with an I2S beep (MAX98357A on 13/14/21)
+
