@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generate 16x16 1bpp glyphs for the dealer-terminal Chinese UI."""
+"""Generate 16x16 1bpp glyphs for the timer Chinese UI.
+
+Packing is part of the locked orientation contract in firmware/main/font_orient.h:
+row0 = top, bit15 = left (`1 << (15-col)`). Do not change packing without
+updating font_orient.h and running tools/test_glyph_orient.py.
+"""
 
 from pathlib import Path
 
@@ -10,7 +15,7 @@ OUT = Path(__file__).resolve().parents[1] / "firmware/main/font_cjk.h"
 SIZE = 16
 
 CHARSET = (
-    "发牌终端扫码配网短按进入等待开始本地九人桌第手长退出"
+    "计时器发牌终端扫码配网短按进入等待开始本地九人桌第手长退出"
     "翻前转河按钮位小盲注大枪口加一中间低劫持关煞座"
     "过跟弃下撤销结束摊获胜号秒局"
     "用机正在连接已联失败请重试"
