@@ -110,15 +110,41 @@ void display_fill(uint16_t color)
 
 void display_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
-    if (w <= 0 || h <= 0 || w > LCD_H_RES) {
+    if (w <= 0 || h <= 0 || x < 0 || y < 0) {
         return;
     }
+    if (x + w > LCD_H_RES) {
+        w = LCD_H_RES - x;
+    }
+    if (y + h > LCD_V_RES) {
+        h = LCD_V_RES - y;
+    }
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+
+    int max_lines = LCD_STRIP_LINES;
+    if ((size_t)w * (size_t)max_lines > CONV_PIXELS) {
+        max_lines = (int)(CONV_PIXELS / (size_t)w);
+        if (max_lines < 1) {
+            max_lines = 1;
+        }
+    }
+
     const uint16_t packed = swap_rgb565(color);
-    for (int i = 0; i < w; i++) {
+    const int fill_n = w * max_lines;
+    for (int i = 0; i < fill_n; i++) {
         s_strip[i] = packed;
     }
-    for (int row = 0; row < h; row++) {
-        blit(x, y + row, w, 1, s_strip);
+
+    int row = 0;
+    while (row < h) {
+        int chunk = h - row;
+        if (chunk > max_lines) {
+            chunk = max_lines;
+        }
+        blit(x, y + row, w, chunk, s_strip);
+        row += chunk;
     }
 }
 
@@ -302,4 +328,37 @@ void display_text_ui_centered(int y, const char *text, int cjk_scale, uint16_t f
     const int width = display_text_ui_width(text, cjk_scale);
     const int x = (LCD_H_RES - width) / 2;
     display_text_ui(x, y, text, cjk_scale, fg, bg);
+}
+
+void display_text_ui_fit(int x, int y, int max_w, const char *text, int cjk_scale, uint16_t fg, uint16_t bg)
+{
+    if (text == NULL || max_w <= 0 || cjk_scale <= 0) {
+        return;
+    }
+    char buf[96];
+    size_t used = 0;
+    int width = 0;
+    const char *p = text;
+    while (1) {
+        const char *glyph_start = p;
+        const uint32_t cp = utf8_next(&p);
+        if (cp == 0) {
+            break;
+        }
+        const int adv = ui_advance(cp, cjk_scale);
+        if (width + adv > max_w) {
+            break;
+        }
+        const size_t glyph_len = (size_t)(p - glyph_start);
+        if (used + glyph_len >= sizeof(buf)) {
+            break;
+        }
+        memcpy(buf + used, glyph_start, glyph_len);
+        used += glyph_len;
+        width += adv;
+    }
+    buf[used] = '\0';
+    if (used > 0) {
+        display_text_ui(x, y, buf, cjk_scale, fg, bg);
+    }
 }

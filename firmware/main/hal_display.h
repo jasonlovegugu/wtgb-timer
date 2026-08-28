@@ -20,3 +20,4 @@ void display_text_centered(int y, const char *text, int scale, uint16_t fg, uint
 int display_text_ui_width(const char *text, int cjk_scale);
 void display_text_ui(int x, int y, const char *text, int cjk_scale, uint16_t fg, uint16_t bg);
 void display_text_ui_centered(int y, const char *text, int cjk_scale, uint16_t fg, uint16_t bg);
+void display_text_ui_fit(int x, int y, int max_w, const char *text, int cjk_scale, uint16_t fg, uint16_t bg);

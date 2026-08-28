@@ -9,7 +9,9 @@ typedef enum {
 
 void ui_draw(void);
 void ui_draw_clock(void);
+void ui_redraw_action(void);
 void ui_show_setup(void);
 void ui_refresh_setup(void);
 void ui_enter_local_game(void);
+void ui_poll_table(void);
 ui_screen_t ui_current_screen(void);

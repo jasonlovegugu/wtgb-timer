@@ -3,6 +3,7 @@
 #include "identity.h"
 #include "hal_display.h"
 #include "net_prov.h"
+#include "table_snap.h"
 #include "pins.h"
 #include "qrcodegen.h"
 #include "esp_heap_caps.h"
@@ -13,6 +14,13 @@
 
 static const char *TAG = "ui";
 static ui_screen_t s_screen = UI_SCREEN_SETUP;
+
+#define UI_LEFT_W   248
+#define UI_TOP_H    26
+#define UI_SEAT_H   28
+#define UI_CLOCK_X  268
+#define UI_CLOCK_Y  52
+#define UI_FOOT_H   24
 
 static uint16_t pack_rgb565(uint16_t c)
 {
@@ -73,9 +81,9 @@ static void ui_draw_setup(void)
 {
     char line[24];
     display_fill(COLOR_NAVY);
-    display_text_ui_centered(8, "计时器", 1, COLOR_CYAN, COLOR_NAVY);
 
     if (net_prov_show_qr()) {
+        display_text_ui_centered(8, "计时器", 1, COLOR_CYAN, COLOR_NAVY);
         draw_setup_qr();
         snprintf(line, sizeof(line), "TMR-%s", identity_mark());
         display_text_centered(258, line, 2, COLOR_YELLOW, COLOR_NAVY);
@@ -97,11 +105,15 @@ static void ui_draw_setup(void)
     }
 
     if (net_prov_status() == NET_ST_ONLINE) {
-        display_text_ui_centered(90, "已联网", 2, COLOR_CYAN, COLOR_NAVY);
+        display_text_ui(8, 8, "已联网", 1, COLOR_CYAN, COLOR_NAVY);
         if (net_prov_ip()[0]) {
-            display_text_centered(160, net_prov_ip(), 2, COLOR_WHITE, COLOR_NAVY);
+            const int ip_w = (int)strlen(net_prov_ip()) * 12;
+            display_text(LCD_H_RES - 8 - ip_w, 8, net_prov_ip(), 2, COLOR_WHITE, COLOR_NAVY);
         }
-        display_text_ui_centered(220, "短按进入", 1, COLOR_WHITE, COLOR_NAVY);
+        snprintf(line, sizeof(line), "TMR-%s", identity_mark());
+        display_text(8, 40, line, 2, COLOR_YELLOW, COLOR_NAVY);
+        display_text_ui(8, 88, "等待赛事", 1, COLOR_WHITE, COLOR_NAVY);
+        display_text_ui(8, LCD_V_RES - 24, "短按进入", 1, COLOR_CYAN, COLOR_NAVY);
         return;
     }
 
@@ -109,44 +121,129 @@ static void ui_draw_setup(void)
     display_text_ui_centered(200, "短按进入", 1, COLOR_WHITE, COLOR_NAVY);
 }
 
+static void draw_top_bar(const table_snap_t *snap, const game_view_t *v)
+{
+    display_fill_rect(0, 0, LCD_H_RES, UI_TOP_H, COLOR_NAVY);
+    const char *title = (snap->valid && snap->event_name[0]) ? snap->event_name : "本地九人桌";
+    display_text_ui_fit(8, 4, 280, title, 1, COLOR_CYAN, COLOR_NAVY);
+
+    char right[24];
+    if (snap->valid) {
+        snprintf(right, sizeof(right), "T%d %d人", snap->table, snap->player_count);
+    } else {
+        snprintf(right, sizeof(right), "H%d", v->hand_id);
+    }
+    const int rw = display_text_ui_width(right, 1);
+    display_text_ui(LCD_H_RES - 8 - rw, 4, right, 1, COLOR_YELLOW, COLOR_NAVY);
+}
+
+static void draw_seat_list(const table_snap_t *snap, const game_view_t *v)
+{
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        const int y = UI_TOP_H + i * UI_SEAT_H;
+        const bool occupied = (v->phase == PHASE_WAIT_DEAL)
+                                  ? (snap->valid ? snap->seats[i].occupied : true)
+                                  : game_seat_occupied(i);
+        const bool actor = v->phase == PHASE_ACTING && (i + 1) == v->actor_seat_1based;
+        if (actor) {
+            display_fill_rect(0, y, 4, UI_SEAT_H - 2, COLOR_YELLOW);
+        }
+        char line[40];
+        if (!occupied) {
+            snprintf(line, sizeof(line), "%d --", i + 1);
+            display_text_ui_fit(10, y + 4, UI_LEFT_W - 16, line, 1, COLOR_CYAN, COLOR_NAVY);
+            continue;
+        }
+        const char *name = (snap->valid && snap->seats[i].name[0]) ? snap->seats[i].name : "";
+        const char *pos = game_seat_position(i);
+        if (name[0] && pos[0]) {
+            snprintf(line, sizeof(line), "%d %s", i + 1, name);
+        } else if (name[0]) {
+            snprintf(line, sizeof(line), "%d %s", i + 1, name);
+        } else {
+            snprintf(line, sizeof(line), "%d", i + 1);
+        }
+        const uint16_t fg = actor ? COLOR_YELLOW : COLOR_WHITE;
+        display_text_ui_fit(10, y + 4, UI_LEFT_W - 90, line, 1, fg, COLOR_NAVY);
+        if (v->phase == PHASE_ACTING && game_seat_folded(i)) {
+            display_text_ui(UI_LEFT_W - 40, y + 4, "弃", 1, COLOR_YELLOW, COLOR_NAVY);
+        } else if (v->phase == PHASE_ACTING && game_seat_allin(i)) {
+            display_text_ui(UI_LEFT_W - 40, y + 4, "全", 1, COLOR_YELLOW, COLOR_NAVY);
+        } else if (pos[0]) {
+            display_text_ui_fit(UI_LEFT_W - 78, y + 4, 74, pos, 1,
+                                actor ? COLOR_YELLOW : COLOR_CYAN, COLOR_NAVY);
+        }
+    }
+}
+
+static void draw_clock(const game_view_t *v)
+{
+    char line[8];
+    snprintf(line, sizeof(line), "%02d", v->clock_sec);
+    display_fill_rect(UI_CLOCK_X, UI_CLOCK_Y, LCD_H_RES - UI_CLOCK_X, 56, COLOR_NAVY);
+    display_text(UI_CLOCK_X, UI_CLOCK_Y, line, 6,
+                 v->clock_sec <= 5 ? COLOR_YELLOW : COLOR_WHITE, COLOR_NAVY);
+}
+
+static void draw_action_content(const table_snap_t *snap, const game_view_t *v)
+{
+    char line[48];
+    draw_seat_list(snap, v);
+
+    display_text_ui_fit(UI_CLOCK_X, UI_TOP_H + 4, LCD_H_RES - UI_CLOCK_X - 8,
+                        v->phase == PHASE_ACTING ? v->street : "等待发牌",
+                        1, COLOR_CYAN, COLOR_NAVY);
+
+    if (v->phase == PHASE_ACTING) {
+        draw_clock(v);
+        display_text_ui_fit(UI_CLOCK_X, 116, LCD_H_RES - UI_CLOCK_X - 8,
+                            v->position, 1, COLOR_WHITE, COLOR_NAVY);
+        if (v->actor_name[0]) {
+            display_text_ui_fit(UI_CLOCK_X, 140, LCD_H_RES - UI_CLOCK_X - 8,
+                                v->actor_name, 1, COLOR_YELLOW, COLOR_NAVY);
+        }
+        display_text_ui(UI_CLOCK_X, 200, "弃牌", 1, COLOR_WHITE, COLOR_NAVY);
+        display_text_ui(UI_CLOCK_X, 220, v->hint_passive, 1, COLOR_CYAN, COLOR_NAVY);
+        display_text_ui(UI_CLOCK_X, 240, v->hint_allin, 1, COLOR_YELLOW, COLOR_NAVY);
+    } else {
+        display_text_ui(UI_CLOCK_X, 80, "短按开始", 1, COLOR_WHITE, COLOR_NAVY);
+        snprintf(line, sizeof(line), "第%d手", v->hand_id);
+        display_text_ui(UI_CLOCK_X, 108, line, 1, COLOR_CYAN, COLOR_NAVY);
+    }
+
+    display_text_ui_fit(8, LCD_V_RES - UI_FOOT_H + 2, UI_LEFT_W - 16, v->last_line, 1,
+                        COLOR_WHITE, COLOR_NAVY);
+    display_text_ui(LCD_H_RES - display_text_ui_width("长按退出", 1) - 8,
+                    LCD_V_RES - UI_FOOT_H + 2, "长按退出", 1, COLOR_YELLOW, COLOR_NAVY);
+}
+
+static void fill_action_regions(void)
+{
+    const int body_h = LCD_V_RES - UI_TOP_H - UI_FOOT_H;
+    display_fill_rect(0, UI_TOP_H, UI_LEFT_W, body_h, COLOR_NAVY);
+    display_fill_rect(UI_CLOCK_X, UI_TOP_H, LCD_H_RES - UI_CLOCK_X, body_h, COLOR_NAVY);
+    display_fill_rect(0, LCD_V_RES - UI_FOOT_H, LCD_H_RES, UI_FOOT_H, COLOR_NAVY);
+}
+
 static void ui_draw_game(void)
 {
     const game_view_t *v = game_view();
-    char line[48];
+    const table_snap_t snap = table_snap_copy();
+    display_fill(COLOR_NAVY);
+    draw_top_bar(&snap, v);
+    draw_action_content(&snap, v);
+}
 
-    if (v->phase == PHASE_WAIT_DEAL) {
-        display_fill(COLOR_CYAN);
-        display_text_ui_centered(12, "发牌终端", 1, COLOR_NAVY, COLOR_CYAN);
-        display_text_ui_centered(72, "等待发牌", 2, COLOR_NAVY, COLOR_CYAN);
-        display_text_ui_centered(150, "短按开始", 1, COLOR_NAVY, COLOR_CYAN);
-        display_text_ui_centered(190, "本地九人桌", 1, COLOR_NAVY, COLOR_CYAN);
-        snprintf(line, sizeof(line), "第%d手", v->hand_id);
-        display_text_ui_centered(230, line, 1, COLOR_NAVY, COLOR_CYAN);
-        display_text_ui_centered(286, "长按退出", 1, COLOR_NAVY, COLOR_CYAN);
+void ui_redraw_action(void)
+{
+    if (s_screen != UI_SCREEN_GAME) {
+        ui_draw();
         return;
     }
-
-    display_fill(COLOR_NAVY);
-    snprintf(line, sizeof(line), "第%d手  %s", v->hand_id, v->street);
-    display_text_ui_centered(8, line, 1, COLOR_CYAN, COLOR_NAVY);
-    display_text_ui_centered(42, v->position, 2, COLOR_WHITE, COLOR_NAVY);
-
-    snprintf(line, sizeof(line), "%02d", v->clock_sec);
-    display_text_centered(112, line, 4,
-                          v->clock_sec <= 5 ? COLOR_YELLOW : COLOR_WHITE, COLOR_NAVY);
-
-    snprintf(line, sizeof(line), "座位%d  %s", v->actor_seat_1based, v->hint_passive);
-    display_text_ui_centered(176, line, 1, COLOR_CYAN, COLOR_NAVY);
-
-    if (v->fold_enabled) {
-        snprintf(line, sizeof(line), "弃牌  %s", v->hint_aggr);
-    } else {
-        snprintf(line, sizeof(line), "%s", v->hint_aggr);
-    }
-    display_text_ui_centered(208, line, 1, COLOR_YELLOW, COLOR_NAVY);
-
-    display_text_ui_centered(244, v->last_line, 1, COLOR_WHITE, COLOR_NAVY);
-    display_text_ui_centered(286, "长按退出", 1, COLOR_YELLOW, COLOR_NAVY);
+    const game_view_t *v = game_view();
+    const table_snap_t snap = table_snap_copy();
+    fill_action_regions();
+    draw_action_content(&snap, v);
 }
 
 void ui_draw(void)
@@ -167,10 +264,7 @@ void ui_draw_clock(void)
     if (v->phase != PHASE_ACTING) {
         return;
     }
-    char line[8];
-    snprintf(line, sizeof(line), "%02d", v->clock_sec);
-    display_text_centered(112, line, 4,
-                          v->clock_sec <= 5 ? COLOR_YELLOW : COLOR_WHITE, COLOR_NAVY);
+    draw_clock(v);
 }
 
 void ui_show_setup(void)
@@ -189,10 +283,21 @@ void ui_refresh_setup(void)
 void ui_enter_local_game(void)
 {
     s_screen = UI_SCREEN_GAME;
-    ESP_LOGI(TAG, "enter local 9-max dma_free=%u",
+    ESP_LOGI(TAG, "enter table dma_free=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
     ui_draw();
-    ESP_LOGI(TAG, "local 9-max drawn");
+}
+
+void ui_poll_table(void)
+{
+    if (!table_snap_take_dirty()) {
+        return;
+    }
+    game_note_table_update();
+    if (s_screen == UI_SCREEN_SETUP && table_snap_get()->valid) {
+        s_screen = UI_SCREEN_GAME;
+    }
+    ui_draw();
 }
 
 ui_screen_t ui_current_screen(void)

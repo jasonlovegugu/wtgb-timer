@@ -1,4 +1,5 @@
 #include "game.h"
+#include "table_snap.h"
 #include "pins.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -16,6 +17,7 @@ typedef enum {
 typedef struct {
     bool folded;
     bool acted;
+    bool allin;
 } seat_t;
 
 typedef struct {
@@ -27,6 +29,7 @@ typedef struct {
     bool facing_bet;
     int hand_id;
     int clock_sec;
+    bool occupied[SEAT_COUNT];
     seat_t seats[SEAT_COUNT];
     char last_line[48];
 } game_t;
@@ -48,9 +51,82 @@ static const char *POS_ZH[] = {
     "中间位", "低劫持", "劫持位", "关煞位",
 };
 
+static int live_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        if (s_g.occupied[i]) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static int next_occupied(int from)
+{
+    for (int k = 1; k <= SEAT_COUNT; k++) {
+        const int s = (from + k) % SEAT_COUNT;
+        if (s_g.occupied[s]) {
+            return s;
+        }
+    }
+    return from;
+}
+
+static void snap_button_to_occupied(void)
+{
+    if (live_count() <= 0) {
+        return;
+    }
+    if (!s_g.occupied[s_g.button_seat]) {
+        s_g.button_seat = next_occupied(s_g.button_seat);
+    }
+}
+
+static int live_index(int seat)
+{
+    int idx = 0;
+    int s = s_g.button_seat;
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        if (s_g.occupied[s]) {
+            if (s == seat) {
+                return idx;
+            }
+            idx++;
+        }
+        s = (s + 1) % SEAT_COUNT;
+    }
+    return 0;
+}
+
+static int bb_seat(void)
+{
+    if (live_count() <= 2) {
+        return next_occupied(s_g.button_seat);
+    }
+    return next_occupied(next_occupied(s_g.button_seat));
+}
+
+static int first_preflop_actor(void)
+{
+    if (live_count() <= 2) {
+        return s_g.button_seat;
+    }
+    return next_occupied(bb_seat());
+}
+
+static const char *seat_name(int seat)
+{
+    const table_snap_t *snap = table_snap_get();
+    if (snap->valid && snap->seats[seat].name[0]) {
+        return snap->seats[seat].name;
+    }
+    return NULL;
+}
+
 static int seat_rel(int seat)
 {
-    return (seat - s_g.button_seat + SEAT_COUNT) % SEAT_COUNT;
+    return live_index(seat);
 }
 
 static const char *position_en(int seat)
@@ -78,7 +154,7 @@ static int next_actor(int from)
 {
     for (int k = 1; k <= SEAT_COUNT; k++) {
         const int s = (from + k) % SEAT_COUNT;
-        if (!s_g.seats[s].folded) {
+        if (!s_g.seats[s].folded && !s_g.seats[s].allin) {
             return s;
         }
     }
@@ -96,7 +172,7 @@ static bool all_checked(void)
         return false;
     }
     for (int i = 0; i < SEAT_COUNT; i++) {
-        if (!s_g.seats[i].folded && !s_g.seats[i].acted) {
+        if (!s_g.seats[i].folded && !s_g.seats[i].allin && !s_g.seats[i].acted) {
             return false;
         }
     }
@@ -108,13 +184,16 @@ static void reset_street_flags(void)
     s_g.facing_bet = false;
     s_g.last_aggressor = -1;
     for (int i = 0; i < SEAT_COUNT; i++) {
-        s_g.seats[i].acted = false;
+        s_g.seats[i].acted = s_g.seats[i].allin;
     }
 }
 
 static void reset_clock(void)
 {
-    s_g.clock_sec = SHOT_CLOCK_SEC;
+    const table_snap_t *snap = table_snap_get();
+    s_g.clock_sec = (snap->valid && snap->shot_clock_sec > 0)
+                        ? snap->shot_clock_sec
+                        : SHOT_CLOCK_SEC;
 }
 
 static void push_undo(void)
@@ -137,8 +216,20 @@ static void end_hand(const char *why)
     snprintf(s_g.last_line, sizeof(s_g.last_line), "一手结束 %s", why);
     ESP_LOGI(TAG, "hand %d end: %s", s_g.hand_id, why);
     s_g.phase = PHASE_WAIT_DEAL;
-    s_g.button_seat = (s_g.button_seat + 1) % SEAT_COUNT;
     s_g.clock_sec = 0;
+    const table_snap_t *snap = table_snap_get();
+    if (snap->valid) {
+        for (int i = 0; i < SEAT_COUNT; i++) {
+            s_g.occupied[i] = snap->seats[i].occupied;
+        }
+    }
+    snap_button_to_occupied();
+    s_g.button_seat = next_occupied(s_g.button_seat);
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        s_g.seats[i].folded = !s_g.occupied[i];
+        s_g.seats[i].acted = false;
+        s_g.seats[i].allin = false;
+    }
 }
 
 static void close_street(void)
@@ -159,10 +250,20 @@ static void close_street(void)
     ESP_LOGI(TAG, "street -> %s actor %s", STREET_EN[s_g.street], position_en(s_g.actor_seat));
 }
 
-static void after_passive_or_fold(void)
+static void after_action(void)
 {
     if (pot_count() <= 1) {
         end_hand("获胜");
+        return;
+    }
+    int can_act = 0;
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        if (!s_g.seats[i].folded && !s_g.seats[i].allin) {
+            can_act++;
+        }
+    }
+    if (can_act <= 0) {
+        end_hand("全下");
         return;
     }
     if (!s_g.facing_bet && all_checked()) {
@@ -183,12 +284,92 @@ void game_init(void)
     memset(&s_g, 0, sizeof(s_g));
     s_g.phase = PHASE_WAIT_DEAL;
     s_g.last_aggressor = -1;
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        s_g.occupied[i] = true;
+    }
     snprintf(s_g.last_line, sizeof(s_g.last_line), "等待发牌");
+}
+
+void game_note_table_update(void)
+{
+    const table_snap_t *snap = table_snap_get();
+    if (!snap->valid) {
+        return;
+    }
+    if (s_g.phase != PHASE_WAIT_DEAL) {
+        ESP_LOGI(TAG, "snap queued for next deal players %d", snap->player_count);
+        return;
+    }
+    for (int i = 0; i < SEAT_COUNT; i++) {
+        s_g.occupied[i] = snap->seats[i].occupied;
+        s_g.seats[i].folded = !s_g.occupied[i];
+        s_g.seats[i].acted = false;
+        s_g.seats[i].allin = false;
+    }
+    if (s_g.hand_id == 0) {
+        s_g.button_seat = (snap->button_seat - 1 + SEAT_COUNT) % SEAT_COUNT;
+    }
+    snap_button_to_occupied();
+    snprintf(s_g.last_line, sizeof(s_g.last_line), "等待发牌");
+    ESP_LOGI(TAG, "table %d players %d button %d",
+             snap->table, snap->player_count, s_g.button_seat + 1);
+}
+
+bool game_seat_occupied(int seat0)
+{
+    if (seat0 < 0 || seat0 >= SEAT_COUNT) {
+        return false;
+    }
+    return s_g.occupied[seat0];
+}
+
+bool game_seat_folded(int seat0)
+{
+    if (seat0 < 0 || seat0 >= SEAT_COUNT) {
+        return true;
+    }
+    return s_g.seats[seat0].folded;
+}
+
+bool game_seat_allin(int seat0)
+{
+    if (seat0 < 0 || seat0 >= SEAT_COUNT) {
+        return false;
+    }
+    return s_g.seats[seat0].allin;
+}
+
+const char *game_seat_position(int seat0)
+{
+    if (seat0 < 0 || seat0 >= SEAT_COUNT || !s_g.occupied[seat0]) {
+        return "";
+    }
+    return position_zh(seat0);
+}
+
+int game_button_seat_1based(void)
+{
+    return s_g.button_seat + 1;
 }
 
 void game_start_hand(void)
 {
     if (s_g.phase != PHASE_WAIT_DEAL) {
+        return;
+    }
+    const table_snap_t *snap = table_snap_get();
+    if (snap->valid) {
+        for (int i = 0; i < SEAT_COUNT; i++) {
+            s_g.occupied[i] = snap->seats[i].occupied;
+        }
+        if (s_g.hand_id == 0) {
+            s_g.button_seat = (snap->button_seat - 1 + SEAT_COUNT) % SEAT_COUNT;
+        }
+    }
+    snap_button_to_occupied();
+    const int live = live_count();
+    if (live < 2) {
+        snprintf(s_g.last_line, sizeof(s_g.last_line), "人数少");
         return;
     }
     push_undo();
@@ -197,11 +378,20 @@ void game_start_hand(void)
     s_g.street = STREET_PREFLOP;
     reset_street_flags();
     for (int i = 0; i < SEAT_COUNT; i++) {
-        s_g.seats[i].folded = false;
+        s_g.seats[i].folded = !s_g.occupied[i];
+        s_g.seats[i].allin = false;
+        s_g.seats[i].acted = false;
     }
-    s_g.actor_seat = (s_g.button_seat + 3) % SEAT_COUNT; /* 枪口位 */
+    s_g.actor_seat = first_preflop_actor();
+    s_g.facing_bet = true;
+    s_g.last_aggressor = bb_seat();
     reset_clock();
-    snprintf(s_g.last_line, sizeof(s_g.last_line), "%s开始", position_zh(s_g.actor_seat));
+    const char *name = seat_name(s_g.actor_seat);
+    if (name) {
+        snprintf(s_g.last_line, sizeof(s_g.last_line), "%s %s", name, position_zh(s_g.actor_seat));
+    } else {
+        snprintf(s_g.last_line, sizeof(s_g.last_line), "%s开始", position_zh(s_g.actor_seat));
+    }
     log_action(s_g.actor_seat, "hand_start");
 }
 
@@ -217,7 +407,7 @@ bool game_apply_passive(void)
     snprintf(s_g.last_line, sizeof(s_g.last_line), "座位%d %s", seat + 1,
              s_g.facing_bet ? "跟注" : "过牌");
     log_action(seat, act);
-    after_passive_or_fold();
+    after_action();
     return true;
 }
 
@@ -226,37 +416,32 @@ bool game_apply_fold(void)
     if (s_g.phase != PHASE_ACTING) {
         return false;
     }
-    if (!s_g.facing_bet) {
-        return false;
-    }
     push_undo();
     const int seat = s_g.actor_seat;
     s_g.seats[seat].folded = true;
     snprintf(s_g.last_line, sizeof(s_g.last_line), "座位%d 弃牌", seat + 1);
     log_action(seat, "fold");
-    after_passive_or_fold();
+    after_action();
     return true;
 }
 
-bool game_apply_aggressive(void)
+bool game_apply_allin(void)
 {
     if (s_g.phase != PHASE_ACTING) {
         return false;
     }
     push_undo();
     const int seat = s_g.actor_seat;
-    const char *act = s_g.facing_bet ? "raise" : "bet";
     s_g.facing_bet = true;
     s_g.last_aggressor = seat;
     for (int i = 0; i < SEAT_COUNT; i++) {
-        s_g.seats[i].acted = false;
+        s_g.seats[i].acted = s_g.seats[i].allin;
     }
+    s_g.seats[seat].allin = true;
     s_g.seats[seat].acted = true;
-    snprintf(s_g.last_line, sizeof(s_g.last_line), "座位%d %s", seat + 1,
-             strcmp(act, "bet") == 0 ? "下注" : "加注");
-    log_action(seat, act);
-    s_g.actor_seat = next_actor(seat);
-    reset_clock();
+    snprintf(s_g.last_line, sizeof(s_g.last_line), "座位%d 全下", seat + 1);
+    log_action(seat, "allin");
+    after_action();
     return true;
 }
 
@@ -288,14 +473,18 @@ const game_view_t *game_view(void)
     s_view.phase = s_g.phase;
     s_view.street = STREET_ZH[s_g.street];
     s_view.position = s_g.phase == PHASE_ACTING ? position_zh(s_g.actor_seat) : "等待发牌";
+    s_view.actor_name = s_g.phase == PHASE_ACTING ? seat_name(s_g.actor_seat) : NULL;
+    if (s_view.actor_name == NULL) {
+        s_view.actor_name = "";
+    }
     s_view.actor_seat_1based = s_g.actor_seat + 1;
     s_view.hand_id = s_g.hand_id;
     s_view.clock_sec = s_g.clock_sec;
     s_view.facing_bet = s_g.facing_bet;
     s_view.can_undo = s_undo_n > 0;
-    s_view.fold_enabled = s_g.phase == PHASE_ACTING && s_g.facing_bet;
+    s_view.fold_enabled = s_g.phase == PHASE_ACTING;
     s_view.hint_passive = s_g.facing_bet ? "跟注" : "过牌";
-    s_view.hint_aggr = s_g.facing_bet ? "加注" : "下注";
+    s_view.hint_allin = "全下";
     s_view.last_line = s_g.last_line;
     return &s_view;
 }

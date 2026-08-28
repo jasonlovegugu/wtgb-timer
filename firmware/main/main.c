@@ -4,6 +4,7 @@
 #include "game.h"
 #include "identity.h"
 #include "net_prov.h"
+#include "table_http.h"
 #include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -46,7 +47,7 @@ static void handle_input(const input_event_t *ev)
             audio_play_error();
             ESP_LOGW(TAG, "undo empty");
         }
-        ui_draw();
+        ui_redraw_action();
         return;
     }
 
@@ -56,7 +57,7 @@ static void handle_input(const input_event_t *ev)
 
     if (v->phase == PHASE_WAIT_DEAL) {
         game_start_hand();
-        ui_draw();
+        ui_redraw_action();
         return;
     }
 
@@ -69,13 +70,13 @@ static void handle_input(const input_event_t *ev)
         ok = game_apply_fold();
         break;
     case BTN_AGGRESSIVE:
-        ok = game_apply_aggressive();
+        ok = game_apply_allin();
         break;
     default:
         break;
     }
     if (ok) {
-        ui_draw();
+        ui_redraw_action();
     }
 }
 
@@ -86,10 +87,11 @@ void app_main(void)
     input_init();
     audio_init();
     game_init();
+    table_lan_init();
     net_prov_init();
     ui_show_setup();
     ESP_LOGI(TAG, "BLE name %s. Scan QR with ESP BLE Provisioning.", net_prov_ble_name());
-    ESP_LOGI(TAG, "P1 keys: GPIO4 CHECK/CALL  GPIO5 FOLD  GPIO6 BET/RAISE");
+    ESP_LOGI(TAG, "P1 keys: GPIO4 CHECK/CALL  GPIO5 FOLD  GPIO6 ALL-IN");
 
     TickType_t last_tick = xTaskGetTickCount();
     net_status_t last_net = net_prov_status();
@@ -99,6 +101,9 @@ void app_main(void)
         if (input_poll(&ev) && ev.kind != INPUT_NONE) {
             handle_input(&ev);
         }
+
+        table_lan_poll();
+        ui_poll_table();
 
         if (ui_current_screen() == UI_SCREEN_SETUP) {
             const net_status_t st = net_prov_status();

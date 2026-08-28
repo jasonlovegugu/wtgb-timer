@@ -49,11 +49,12 @@ wtgb-timer://setup?v=1&device=<device_uuid>&pop=<ble_proof>
 Internal App：
 
 1. 扫码，用乐鑫 Security 1 连接这台 ESP32（PoP 来自二维码，不必另装配网 App）。
-2. SSID 默认填本店已保存的 Wi-Fi；密码只在该店第一台时输入，之后可复用。
-3. 凭据写入后计时器自行连 STA 并拿到 IP。
-4. App 列出**正在进行中**的赛事，员工选赛事 + 桌号，点确认。
-5. 云端签发 **timer 设备令牌**（不是电视的 `screen_token` / display-only）。
-6. 终端轮询到绑定后，拉该桌快照，进入发牌界面。
+2. 系统读不到手机 Wi-Fi 密码。本店已记住网络时：点「共享本店 Wi-Fi」，再点一次「确认发送」。手机当前 SSID 能读到则用来核对是不是同一张网。
+3. 本店第一台：预填手机当前 SSID（若读得到），手输一次密码并保存到本店钥匙串。
+4. 凭据写入后计时器自行连 STA 并拿到 IP。
+5. App 列出**正在进行中**的赛事，员工选赛事 + 桌号，点确认。
+6. 云端签发 **timer 设备令牌**（不是电视的 `screen_token` / display-only）。
+7. 终端轮询到绑定后，拉该桌快照，进入发牌界面。
 
 员工侧仍是一次扫码；BLE 配网和云端绑定由 App 串起来，终端不必出第二张码。
 
@@ -111,8 +112,8 @@ wtgb-timer://challenge?v=1&id=<challenge_uuid>&t=<secret>&device=<device_uuid>
 | C0 | SoftAP 或串口先能扫到周边 SSID（实验室） |
 | C1 | BLE 配网 + 屏上 Setup QR；NVS 保存 Wi-Fi |
 | C2 | 挑战 QR + Internal 确认；拿到 timer_token |
-| C3 | 拉桌面快照，座位名替换 `local-seat-N` |
+| C3 | Internal 局域网 `POST /v1/table` 推本桌快照（赛事名/人数/座位/档案姓名）；mDNS `_wtgb-timer._tcp`。云端 timer_token 仍未签发 |
 | C4 | 行动日志上传与断线补传 |
 | C5 | 触摸屏上的 Wi-Fi 设置页（维修用） |
 
-C1–C2 都走 Internal「WTGB AI 计时器」同一张卡片：扫码配网与绑赛事在一次流程里完成。
+C1–C3 都走 Internal「WTGB AI 计时器」同一张卡片：扫码配网、绑赛事、推座位。人数变化由 App 再推一版；计时器在下一手发牌时按新人数开钟。
